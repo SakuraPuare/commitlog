@@ -14,11 +14,12 @@ import (
 )
 
 type GitLabClient struct {
-	BaseURL    string
-	Token      string
-	HTTPClient *http.Client
-	Username   string            // 当前认证用户的用户名
-	UserEmails map[string]bool   // 当前用户的所有 email（用于过滤 commits）
+	BaseURL      string
+	Token        string
+	HTTPClient   *http.Client
+	Username     string          // 当前认证用户的用户名
+	PrimaryEmail string          // 主 email，用于 API author 查询
+	UserEmails   map[string]bool // 所有 email，用于本地兜底过滤
 }
 
 type Project struct {
@@ -71,6 +72,7 @@ func (c *GitLabClient) FetchCurrentUser(ctx context.Context) error {
 		return fmt.Errorf("解析用户信息失败: %w", err)
 	}
 	c.Username = user.Username
+	c.PrimaryEmail = user.Email
 	c.UserEmails = map[string]bool{
 		strings.ToLower(user.Email): true,
 	}
@@ -226,6 +228,10 @@ func (c *GitLabClient) FetchCommitsForDate(ctx context.Context, project Project,
 		"until": {until},
 		"all":   {"true"},
 	}
+	// 服务端按 author email 过滤，只拉自己的 commits
+	if c.PrimaryEmail != "" {
+		query.Set("author", c.PrimaryEmail)
+	}
 
 	projectID := strconv.Itoa(project.ID)
 	items, err := c.fetchAllPages(ctx, "/projects/"+projectID+"/repository/commits", query)
@@ -239,7 +245,7 @@ func (c *GitLabClient) FetchCommitsForDate(ctx context.Context, project Project,
 		if err := json.Unmarshal(raw, &cm); err != nil {
 			continue
 		}
-		// 按 author_email 过滤，只保留当前用户的提交
+		// 兜底：本地再按 email 过滤一次（防止 API author 匹配不精确）
 		if len(c.UserEmails) > 0 && !c.UserEmails[strings.ToLower(cm.AuthorEmail)] {
 			continue
 		}
