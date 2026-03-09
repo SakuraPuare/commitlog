@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -29,7 +31,7 @@ func main() {
 
 	flag.StringVar(&gitlabURL, "url", "", "GitLab 实例地址 (必填)")
 	flag.StringVar(&token, "token", "", "GitLab Private Token (必填)")
-	flag.StringVar(&dateStr, "date", time.Now().Format("2006-01-02"), "日期，格式 YYYY-MM-DD")
+	flag.StringVar(&dateStr, "date", time.Now().Format("2006-01-02"), "日期 YYYY-MM-DD 或偏移量 +1/-1/-2")
 	flag.StringVar(&group, "group", "", "Group ID 或路径，拉取该组下所有项目")
 	flag.Var(&projects, "project", "项目 ID 或路径 (可多次指定)")
 	flag.IntVar(&limit, "limit", 50000, "总输出字符上限")
@@ -54,9 +56,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	date, err := time.Parse("2006-01-02", dateStr)
+	date, err := parseDate(dateStr)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误: 无效的日期格式 %q，请使用 YYYY-MM-DD\n", dateStr)
+		fmt.Fprintf(os.Stderr, "错误: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -113,4 +115,27 @@ func main() {
 	}
 
 	fmt.Println("完成!")
+}
+
+// parseDate 支持 YYYY-MM-DD 格式和偏移量（+1, -1, -2 等）
+func parseDate(s string) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Now(), nil
+	}
+
+	// 尝试解析偏移量：+N 或 -N
+	if strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") {
+		days, err := strconv.Atoi(s)
+		if err == nil {
+			return time.Now().AddDate(0, 0, days), nil
+		}
+	}
+
+	// 尝试解析日期
+	t, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("无效的日期 %q，请使用 YYYY-MM-DD 或偏移量如 +1/-1/-2", s)
+	}
+	return t, nil
 }
