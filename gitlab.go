@@ -17,6 +17,7 @@ type GitLabClient struct {
 	BaseURL    string
 	Token      string
 	HTTPClient *http.Client
+	Username   string // 当前认证用户的用户名
 }
 
 type Project struct {
@@ -51,6 +52,25 @@ func NewGitLabClient(baseURL, token string) *GitLabClient {
 			Timeout: 30 * time.Second,
 		},
 	}
+}
+
+// FetchCurrentUser 获取当前认证用户信息，设置 Username
+func (c *GitLabClient) FetchCurrentUser(ctx context.Context) error {
+	body, _, err := c.doRequest(ctx, "/user", nil)
+	if err != nil {
+		return fmt.Errorf("获取当前用户失败: %w", err)
+	}
+	var user struct {
+		Username string `json:"username"`
+		Name     string `json:"name"`
+		Email    string `json:"email"`
+	}
+	if err := json.Unmarshal(body, &user); err != nil {
+		return fmt.Errorf("解析用户信息失败: %w", err)
+	}
+	c.Username = user.Username
+	fmt.Printf("当前用户: %s (%s)\n", user.Name, user.Username)
+	return nil
 }
 
 func (c *GitLabClient) doRequest(ctx context.Context, path string, query url.Values) ([]byte, http.Header, error) {
@@ -177,7 +197,7 @@ func (c *GitLabClient) resolveProjectRefs(ctx context.Context, refs []string) ([
 	return result, nil
 }
 
-// FetchCommitsForDate 获取项目在指定日期的所有 commits
+// FetchCommitsForDate 获取项目在指定日期当前用户的 commits
 func (c *GitLabClient) FetchCommitsForDate(ctx context.Context, project Project, date time.Time) ([]Commit, error) {
 	since := date.Format("2006-01-02") + "T00:00:00Z"
 	until := date.Format("2006-01-02") + "T23:59:59Z"
@@ -186,6 +206,9 @@ func (c *GitLabClient) FetchCommitsForDate(ctx context.Context, project Project,
 		"since": {since},
 		"until": {until},
 		"all":   {"true"},
+	}
+	if c.Username != "" {
+		query.Set("author", c.Username)
 	}
 
 	projectID := strconv.Itoa(project.ID)

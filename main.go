@@ -65,6 +65,12 @@ func main() {
 	ctx := context.Background()
 	client := NewGitLabClient(gitlabURL, token)
 
+	// 0. 获取当前用户
+	if err := client.FetchCurrentUser(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+		os.Exit(1)
+	}
+
 	// 1. 解析项目列表
 	fmt.Printf("正在解析项目列表...\n")
 	projectList, err := client.ResolveProjects(ctx, group, projects)
