@@ -90,7 +90,7 @@ func main() {
 		os.Exit(0)
 	}
 
-	fmt.Printf("共获取 %d 个提交，正在格式化...\n", len(commits))
+	fmt.Printf("共 %d 个提交，正在格式化...\n", len(commits))
 
 	// 3. 格式化输出
 	result := FormatOutput(commits, limit)

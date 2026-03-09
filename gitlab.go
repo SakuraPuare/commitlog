@@ -244,7 +244,9 @@ func (c *GitLabClient) FetchAllCommitsWithDiffs(ctx context.Context, projects []
 	}
 
 	commitsCh := make(chan commitResult, len(projects))
-	sem := make(chan struct{}, 10) // 项目级并发限制
+	sem := make(chan struct{}, 30) // 项目级并发限制
+
+	bar := NewBar(len(projects), "获取 commits")
 
 	var wg sync.WaitGroup
 	for _, p := range projects {
@@ -256,6 +258,7 @@ func (c *GitLabClient) FetchAllCommitsWithDiffs(ctx context.Context, projects []
 
 			commits, err := c.FetchCommitsForDate(ctx, proj, date)
 			commitsCh <- commitResult{commits, err}
+			bar.Add(1)
 		}(p)
 	}
 
@@ -275,10 +278,9 @@ func (c *GitLabClient) FetchAllCommitsWithDiffs(ctx context.Context, projects []
 		return nil, nil
 	}
 
-	fmt.Printf("  共找到 %d 个 commits，正在获取 diff...\n", len(allCommits))
-
 	// 第二步：并发获取所有 commits 的 diff
-	diffSem := make(chan struct{}, 20) // diff 级并发限制
+	diffBar := NewBar(len(allCommits), "获取 diffs  ")
+	diffSem := make(chan struct{}, 50) // diff 级并发限制
 	var diffWg sync.WaitGroup
 	var mu sync.Mutex
 
@@ -290,17 +292,17 @@ func (c *GitLabClient) FetchAllCommitsWithDiffs(ctx context.Context, projects []
 			defer func() { <-diffSem }()
 
 			commit := &allCommits[idx]
-			// 从 ProjectPath 反查 projectID
 			diff, err := c.FetchCommitDiff(ctx, c.findProjectID(projects, commit.ProjectPath), commit.ID)
 			if err != nil {
 				mu.Lock()
-				fmt.Printf("  警告: 获取 %s diff 失败: %v\n", commit.ShortID, err)
+				fmt.Printf("\n  警告: 获取 %s diff 失败: %v\n", commit.ShortID, err)
 				mu.Unlock()
-				return
+			} else {
+				mu.Lock()
+				commit.Diff = diff
+				mu.Unlock()
 			}
-			mu.Lock()
-			commit.Diff = diff
-			mu.Unlock()
+			diffBar.Add(1)
 		}(i)
 	}
 
