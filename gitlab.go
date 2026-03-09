@@ -17,7 +17,8 @@ type GitLabClient struct {
 	BaseURL    string
 	Token      string
 	HTTPClient *http.Client
-	Username   string // 当前认证用户的用户名
+	Username   string            // 当前认证用户的用户名
+	UserEmails map[string]bool   // 当前用户的所有 email（用于过滤 commits）
 }
 
 type Project struct {
@@ -32,6 +33,7 @@ type Commit struct {
 	Title          string `json:"title"`
 	Message        string `json:"message"`
 	AuthorName     string `json:"author_name"`
+	AuthorEmail    string `json:"author_email"`
 	CommittedDate  string `json:"committed_date"`
 	ProjectName    string `json:"-"`
 	ProjectPath    string `json:"-"`
@@ -54,7 +56,7 @@ func NewGitLabClient(baseURL, token string) *GitLabClient {
 	}
 }
 
-// FetchCurrentUser 获取当前认证用户信息，设置 Username
+// FetchCurrentUser 获取当前认证用户信息，设置 Username 和 UserEmails
 func (c *GitLabClient) FetchCurrentUser(ctx context.Context) error {
 	body, _, err := c.doRequest(ctx, "/user", nil)
 	if err != nil {
@@ -69,6 +71,23 @@ func (c *GitLabClient) FetchCurrentUser(ctx context.Context) error {
 		return fmt.Errorf("解析用户信息失败: %w", err)
 	}
 	c.Username = user.Username
+	c.UserEmails = map[string]bool{
+		strings.ToLower(user.Email): true,
+	}
+
+	// 获取用户所有绑定的 email
+	emailBody, _, err := c.doRequest(ctx, "/user/emails", nil)
+	if err == nil {
+		var emails []struct {
+			Email string `json:"email"`
+		}
+		if json.Unmarshal(emailBody, &emails) == nil {
+			for _, e := range emails {
+				c.UserEmails[strings.ToLower(e.Email)] = true
+			}
+		}
+	}
+
 	fmt.Printf("当前用户: %s (%s)\n", user.Name, user.Username)
 	return nil
 }
@@ -207,9 +226,6 @@ func (c *GitLabClient) FetchCommitsForDate(ctx context.Context, project Project,
 		"until": {until},
 		"all":   {"true"},
 	}
-	if c.Username != "" {
-		query.Set("author", c.Username)
-	}
 
 	projectID := strconv.Itoa(project.ID)
 	items, err := c.fetchAllPages(ctx, "/projects/"+projectID+"/repository/commits", query)
@@ -219,13 +235,17 @@ func (c *GitLabClient) FetchCommitsForDate(ctx context.Context, project Project,
 
 	var commits []Commit
 	for _, raw := range items {
-		var c Commit
-		if err := json.Unmarshal(raw, &c); err != nil {
+		var cm Commit
+		if err := json.Unmarshal(raw, &cm); err != nil {
 			continue
 		}
-		c.ProjectName = project.Name
-		c.ProjectPath = project.PathWithNamespace
-		commits = append(commits, c)
+		// 按 author_email 过滤，只保留当前用户的提交
+		if len(c.UserEmails) > 0 && !c.UserEmails[strings.ToLower(cm.AuthorEmail)] {
+			continue
+		}
+		cm.ProjectName = project.Name
+		cm.ProjectPath = project.PathWithNamespace
+		commits = append(commits, cm)
 	}
 
 	return commits, nil
