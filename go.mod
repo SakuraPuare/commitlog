@@ -1,4 +1,4 @@
-module gitlab-commit-exporter
+module github.com/SakuraPuare/commitlog
 
 go 1.25.6
 
