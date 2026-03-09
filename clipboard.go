@@ -4,19 +4,28 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
 // CopyToClipboard 尝试将文本复制到剪贴板
-// 依次尝试 clip.exe (WSL) → xclip → xsel → 写入文件
+// WSL 下优先用 PowerShell（解决 clip.exe 的 UTF-8 乱码问题）
 func CopyToClipboard(text string) error {
+	// WSL: 用 powershell.exe 通过临时文件传递，确保 UTF-8 中文不乱码
+	if psPath, err := exec.LookPath("powershell.exe"); err == nil {
+		if err := copyViaPowerShell(psPath, text); err == nil {
+			return nil
+		}
+		fmt.Printf("  powershell.exe 失败，尝试其他方式...\n")
+	}
+
+	// Linux 原生
 	strategies := []struct {
 		name string
 		cmd  string
 		args []string
 	}{
-		{"clip.exe (WSL)", "clip.exe", nil},
 		{"xclip", "xclip", []string{"-selection", "clipboard"}},
 		{"xsel", "xsel", []string{"--clipboard", "--input"}},
 	}
@@ -39,6 +48,30 @@ func CopyToClipboard(text string) error {
 
 	// 全部失败，写入文件
 	return fallbackToFile(text)
+}
+
+// copyViaPowerShell 写入临时文件后用 PowerShell 以 UTF-8 读取并设置剪贴板
+func copyViaPowerShell(psPath, text string) error {
+	tmpFile := filepath.Join(os.TempDir(), "gce_clipboard.txt")
+	if err := os.WriteFile(tmpFile, []byte(text), 0644); err != nil {
+		return err
+	}
+	defer os.Remove(tmpFile)
+
+	// 将 WSL 路径转换为 Windows 路径
+	winPath, err := exec.Command("wslpath", "-w", tmpFile).Output()
+	if err != nil {
+		return err
+	}
+
+	psCmd := fmt.Sprintf(`Get-Content -Path '%s' -Encoding UTF8 -Raw | Set-Clipboard`, strings.TrimSpace(string(winPath)))
+	cmd := exec.Command(psPath, "-NoProfile", "-Command", psCmd)
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+
+	fmt.Printf("  已复制到剪贴板 (via powershell.exe)\n")
+	return nil
 }
 
 func fallbackToFile(text string) error {
